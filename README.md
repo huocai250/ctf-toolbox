@@ -1,6 +1,7 @@
 # 🔥 火柴 CTF 全能工具
 
 Python 命令行 + GUI 双模式，纯本地运行，零第三方依赖（图片 LSB 需 Pillow，可选）。
+单文件 `ctf.py`，约 1500 行。
 
 ## 运行
 
@@ -14,28 +15,43 @@ python ctf.py --help     # CLI 帮助
 
 | 命令 | 说明 | 示例 |
 |---|---|---|
-| `codec` | 编码/解码：Base64/Hex/URL/Unicode/摩斯/凯撒/栅栏/维吉尼亚/ROT13/二进制/反转 | `python ctf.py codec b64 -d ZmxhZ3t0ZXN0fQ==` |
+| `codec` | 编解码：Base64/32/85、Hex、URL、Unicode、HTML 实体、摩斯、凯撒、栅栏、维吉尼亚、ROT13、二进制、八进制、十进制、Atbash、异或、Brainfuck、反转 | `python ctf.py codec b64 -d ZmxhZ3t0ZXN0fQ==` |
+| `auto` | 多层编码自动剥（BFS 试常见编码，输出最优链） | `python ctf.py auto Wm14aFozdDBaWE4wZlE9PQ==` |
 | `hash` | 哈希识别 / 计算 / 字典破解 | `python ctf.py hash crack 5d41402abc4b2a76b9719d911017c592` |
-| `rsa` | 算 n/φ/d、加解密、分解小 n | `python ctf.py rsa --p 61 --q 53 --e 17 --m 65` |
-| `log` | 日志/流量分析：IP、状态码、路径、可疑请求、flag | `python ctf.py log access.log` |
+| `rsa` | 算 n/φ/d、加解密、试除/Fermat/Pollard 分解、Wiener、共模、小指数开根 | `python ctf.py rsa --wiener --e <e> --n <n> --c <c>` |
+| `aes` | AES ECB/CBC 加解密（纯 Python 实现，FIPS-197 向量验证） | `python ctf.py aes enc flag{x} -k 0123456789abcdef` |
+| `rc4` | RC4 加解密 | `python ctf.py rc4 enc hello -k key` |
+| `jwt` | JWT 解析（alg=none/kid/exp 提示） | `python ctf.py jwt <token>` |
+| `cookie` | Cookie 分析（HttpOnly/Secure/SameSite/疑似 JWT） | `python ctf.py cookie "sid=abc; HttpOnly"` |
+| `fileinfo` | 文件头识别、熵、嵌入扫描、PNG 块/CRC、JPEG 段、ZIP 条目、ELF/PE 头、pcap 统计 | `python ctf.py fileinfo a.png` |
+| `flagscan` | 扫描文本/文件中的 flag（含 UTF-16） | `python ctf.py flagscan dump.bin` |
+| `checksum` | MD5/SHA1/SHA256/CRC32 | `python ctf.py checksum a.zip` |
+| `log` | 日志分析：IP、状态码、路径、可疑请求、flag | `python ctf.py log access.log` |
 | `stego` | 图片 LSB 提取 / strings | `python ctf.py stego lsb img.png` |
-| `payload` | SQL 注入 / XSS payload 速查 | `python ctf.py payload union` |
-| `ports` | 端口服务速查 | `python ctf.py ports 3306` |
-| `cmd` | 命令速查 | `python ctf.py cmd sqlmap` |
+| `ioc` | IOC 提取：URL/邮箱/IP/域名/哈希/flag/手机号 | `python ctf.py ioc "mail a@b.com"` |
+| `freq` | 字母频率 + 重合指数 IC | `python ctf.py freq "cipher text..."` |
+| `radix` / `time` / `ip` / `crt` | 进制转换 / 时间戳 / IP-CIDR 计算 / 中国剩余定理 | `python ctf.py ip 192.168.1.0/24` |
+| `payload` `ssti` `ssrf` `upload` `web` | Web 速查：SQLi/XSS、SSTI、SSRF、文件上传、JWT/XXE/反序列化等 | `python ctf.py ssti jinja` |
+| `pwn` / `forensics` | Pwn 速查（checksec/ROP/libc/格式化字符串）/ 取证速查（volatility/Wireshark/隐写） | `python ctf.py pwn rop` |
+| `ports` / `cmd` | 端口服务 / 命令速查 | `python ctf.py ports 3306` |
 
 凯撒爆破：`python ctf.py codec caesar --brute "Khoor Zruog"`
-维吉尼亚：`python ctf.py codec vigenere -k key "hello"`（`-d` 解密）
-栅栏：`python ctf.py codec rail -k 3 "hello world"`（`-d` 解密）
+异或：`python ctf.py codec xor -k key flag`（输出 hex，`-d` 解密；`-k 0xNN` 单字节）
 哈希大字典：`python ctf.py hash crack <hash> -w rockyou.txt`
+共模攻击：`python ctf.py rsa --common --n <n> --e <e1> --c <c1> --e2 <e2> --c2 <c2>`
+小指数：`python ctf.py rsa --small-e --e 3 --c <c>`
 
 ## GUI
 
-tkinter 八个页签：编解码 / 哈希 / RSA / 日志分析 / 图片隐写 / Payload / 端口 / 命令，与 CLI 共用同一套逻辑。
+tkinter 页签：编解码 / 哈希 / RSA（含 Wiener/Fermat/Pollard）/ 日志分析 / 图片隐写 /
+智能分析（多层解码/Flag/IOC/频率/JWT/Cookie）/ 文件分析 / 杂项（IP/时间戳/进制）/
+Payload / SSTI / SSRF / 上传 / Pwn / 取证 / Web 进阶 / 端口 / 命令，与 CLI 共用同一套逻辑。
 
 ## 测试
 
 ```bash
-python -m pytest tests/ -q   # 或 python tests/test_ctf.py
+python tests/test_ctf.py     # 9 组测试，零依赖
+python -m pytest tests/ -q   # 有 pytest 时
 ```
 
 仅供学习与授权安全测试。
