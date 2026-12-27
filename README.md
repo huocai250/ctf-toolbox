@@ -1,7 +1,18 @@
 # 🔥 火柴 CTF 全能工具
 
+![version](https://img.shields.io/badge/version-v1.0.0-orange)
+
 Python 命令行 + GUI 双模式，纯本地运行，零第三方依赖（图片 LSB 需 Pillow，可选）。
-单文件 `ctf.py`，约 1500 行。
+单文件 `ctf.py`，约 1500 行。当前版本 **v1.0.0**（2026-12-27），更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+## 功能清单
+
+- **编解码**：Base64/32/85/16、Hex、URL、Unicode、HTML 实体、摩斯、凯撒爆破、栅栏、维吉尼亚、ROT13、二进制/八进制/十进制、Atbash、异或、Brainfuck、反转
+- **智能分析**：多层编码自动剥、Flag 扫描、IOC 提取、字母频率/IC、JWT 解析、Cookie 分析
+- **密码学**：哈希识别/计算/字典破解；RSA 分解（试除/Fermat/Pollard）与 Wiener/共模/小指数/Hastad 攻击；AES ECB/CBC、RC4、中国剩余定理
+- **文件取证**：文件头/熵/嵌入扫描，PNG/JPEG/ZIP/ELF/PE/pcap 解析，校验和，图片 LSB、strings，日志分析
+- **速查**：SQLi/XSS、SSTI、SSRF、文件上传、Web 进阶、Pwn、取证、端口、命令
+- **杂项**：进制转换、时间戳、IP/CIDR 计算
 
 ## 运行
 

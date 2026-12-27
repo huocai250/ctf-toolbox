@@ -18,6 +18,7 @@ CLI:
   python ctf.py gui
 无参数启动 GUI。
 """
+__version__ = "1.0.0"
 import argparse
 import base64
 import binascii
@@ -1322,6 +1323,7 @@ def run_gui():
 # ---------------------------------------------------------------- CLI
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="ctf", description="火柴 CTF 全能工具（CLI+GUI）")
+    ap.add_argument("--version", action="version", version=f"ctf-toolbox v{__version__}")
     sub = ap.add_subparsers(dest="cmd")
 
     p = sub.add_parser("codec", help="编码/解码")
