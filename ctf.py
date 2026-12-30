@@ -18,7 +18,7 @@ CLI:
   python ctf.py gui
 无参数启动 GUI。
 """
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 import argparse
 import base64
 import binascii
@@ -120,6 +120,103 @@ def vigenere(s, key, direction=1):
     return "".join(out)
 
 
+# ---- v1.1 编解码扩展 ----
+B58="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+B62="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+def _base_n_enc(data, alphabet):
+    if not data: return ""
+    n=int.from_bytes(data,"big"); out=""
+    while n: n,r=divmod(n,len(alphabet)); out=alphabet[r]+out
+    pad=len(data)-len(data.lstrip(b"\x00"))
+    return alphabet[0]*pad+(out or "")
+def _base_n_dec(text, alphabet):
+    text=text.strip()
+    if not text: return b""
+    n=0
+    for c in text:
+        if c not in alphabet: raise ValueError(f"非法字符 {c}")
+        n=n*len(alphabet)+alphabet.index(c)
+    pad=len(text)-len(text.lstrip(alphabet[0]))
+    body=n.to_bytes((n.bit_length()+7)//8,"big") if n else b""
+    return b"\x00"*pad+body
+BACON={c:format(i,"05b").replace("0","A").replace("1","B") for i,c in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZ")}
+RBACON={v:k for k,v in BACON.items()}
+def bacon_codec(text,decode=False):
+    if decode:
+        t=re.sub(r"[^ABab01]","",text).upper().replace("0","A").replace("1","B")
+        return "".join(RBACON.get(t[i:i+5],"?") for i in range(0,len(t)-4,5))
+    return " ".join(BACON[c] for c in text.upper() if c in BACON)
+def _playfair_square(key):
+    seen=[]
+    for c in (key.upper().replace("J","I")+"ABCDEFGHIKLMNOPQRSTUVWXYZ"):
+        if c.isalpha() and c not in seen: seen.append(c)
+    return seen
+def playfair_codec(text,key,decode=False):
+    if not key: raise ValueError("Playfair 需要密钥 -k")
+    sq=_playfair_square(key); pos={c:(i//5,i%5) for i,c in enumerate(sq)}
+    t=[c for c in text.upper().replace("J","I") if c.isalpha()]
+    if not decode:
+        pairs=[]; i=0
+        while i<len(t):
+            a=t[i]; b=t[i+1] if i+1<len(t) else "X"
+            if a==b: b="X"; i+=1
+            else: i+=2
+            pairs.append((a,b))
+    else:
+        pairs=[(t[i],t[i+1]) for i in range(0,len(t)-1,2)]
+    out=[]
+    shift=-1 if decode else 1
+    for a,b in pairs:
+        ra,ca=pos[a]; rb,cb=pos[b]
+        if ra==rb: out+=sq[ra*5+(ca+shift)%5]+sq[rb*5+(cb+shift)%5]
+        elif ca==cb: out+=sq[((ra+shift)%5)*5+ca]+sq[((rb+shift)%5)*5+cb]
+        else: out+=sq[ra*5+cb]+sq[rb*5+ca]
+    return "".join(out)
+def affine_codec(text,key,decode=False):
+    try: a,b=map(int,key.split(","))
+    except Exception: raise ValueError("仿射密钥格式 -k a,b（a 与 26 互质）")
+    if math.gcd(a,26)!=1: raise ValueError("a 必须与 26 互质")
+    inv=pow(a,-1,26); out=[]
+    for c in text:
+        if c.isalpha() and c.isascii():
+            base=65 if c.isupper() else 97; x=ord(c)-base
+            y=inv*(x-b)%26 if decode else (a*x+b)%26
+            out.append(chr(y+base))
+        else: out.append(c)
+    return "".join(out)
+def hill_codec(text,key,decode=False):
+    try: m=list(map(int,key.split(","))); assert len(m)==4
+    except Exception: raise ValueError("希尔密钥格式 -k a,b,c,d（2x2）")
+    a,b,c,d=m; det=(a*d-b*c)%26
+    if math.gcd(det,26)!=1: raise ValueError("希尔矩阵行列式须与 26 互质")
+    if decode:
+        inv=pow(det,-1,26); a,b,c,d=(d*inv)%26,(-b*inv)%26,(-c*inv)%26,(a*inv)%26
+    t=[ord(x)-65 for x in text.upper() if x.isalpha()]
+    if len(t)%2: t.append(23)
+    out=[]
+    for i in range(0,len(t),2):
+        out.append(chr((a*t[i]+b*t[i+1])%26+65)); out.append(chr((c*t[i]+d*t[i+1])%26+65))
+    return "".join(out)
+ZW0,ZW1="\u200b","\u200c"
+def zerowidth_codec(text,decode=False):
+    if decode:
+        bits="".join("0" if c==ZW0 else "1" for c in text if c in (ZW0,ZW1))
+        return bytes(int(bits[i:i+8],2) for i in range(0,len(bits)-7,8)).decode("utf-8","replace")
+    return "".join(ZW1 if bit=="1" else ZW0 for byte in text.encode() for bit in format(byte,"08b"))
+def dna_codec(text,decode=False):
+    mp={"00":"A","01":"C","10":"G","11":"T"}; rev={v:k for k,v in mp.items()}
+    if decode:
+        bits="".join(rev[c] for c in text.upper() if c in rev)
+        return bytes(int(bits[i:i+8],2) for i in range(0,len(bits)-7,8)).decode("utf-8","replace")
+    return "".join(mp[format(b,"08b")[i:i+2]] for b in text.encode() for i in range(0,8,2))
+def quoted_codec(text,decode=False):
+    import quopri
+    return quopri.decodestring(text.encode()).decode("utf-8","replace") if decode else quopri.encodestring(text.encode()).decode()
+def puny_codec(text,decode=False):
+    return text.encode().decode("punycode") if decode else text.encode("punycode").decode()
+CODEC_KINDS=["b64","b32","b85","b58","b62","hex","url","unicode","html","morse","caesar","rail","vigenere","rot13","bin","oct","dec","atbash","xor","bf","rev","bacon","playfair","affine","hill","zerowidth","dna","qp","puny"]
+
+
 def codec(kind, text, decode=False, key=""):
     if kind == "b64":
         return (base64.b64decode(re.sub(r"\s", "", text)).decode("utf-8", "replace")
@@ -183,6 +280,18 @@ def codec(kind, text, decode=False, key=""):
         return bytes(b ^ kb[i % len(kb)] for i, b in enumerate(text.encode())).hex()
     if kind == "bf":
         return brainfuck_run(text) if decode else brainfuck_encode(text)
+    if kind == "b58":
+        return _base_n_dec(text,B58).decode("utf-8","replace") if decode else _base_n_enc(text.encode(),B58)
+    if kind == "b62":
+        return _base_n_dec(text,B62).decode("utf-8","replace") if decode else _base_n_enc(text.encode(),B62)
+    if kind == "bacon": return bacon_codec(text,decode)
+    if kind == "playfair": return playfair_codec(text,key,decode)
+    if kind == "affine": return affine_codec(text,key,decode)
+    if kind == "hill": return hill_codec(text,key,decode)
+    if kind == "zerowidth": return zerowidth_codec(text,decode)
+    if kind == "dna": return dna_codec(text,decode)
+    if kind == "qp": return quoted_codec(text,decode)
+    if kind == "puny": return puny_codec(text,decode)
     raise ValueError(f"未知编码类型: {kind}")
 
 
@@ -236,12 +345,52 @@ WEAK = ("123456 password 123456789 12345 12345678 qwerty 1234567 111111 "
         "qwe123 test guest user changeme secret hello world").split()
 
 
+
+def _md4(data):
+    def lrot(x,n): return ((x<<n)|(x>>(32-n)))&0xffffffff
+    msg=bytearray(data); bitlen=len(data)*8
+    msg.append(0x80)
+    while len(msg)%64!=56: msg.append(0)
+    msg+=struct.pack("<Q",bitlen)
+    A,B,C,D=0x67452301,0xefcdab89,0x98badcfe,0x10325476
+    F=lambda x,y,z:(x&y)|(~x&z); G=lambda x,y,z:(x&y)|(x&z)|(y&z); H=lambda x,y,z:x^y^z
+    for off in range(0,len(msg),64):
+        X=list(struct.unpack("<16I",msg[off:off+64])); a,b,c,d=A,B,C,D
+        for i in range(16):
+            k=i; sh=[3,7,11,19][i%4]
+            if i%4==0: a=lrot((a+F(b,c,d)+X[k])&0xffffffff,sh)
+            elif i%4==1: d=lrot((d+F(a,b,c)+X[k])&0xffffffff,sh)
+            elif i%4==2: c=lrot((c+F(d,a,b)+X[k])&0xffffffff,sh)
+            else: b=lrot((b+F(c,d,a)+X[k])&0xffffffff,sh)
+        for i in range(16):
+            k=(i%4)*4+i//4; sh=[3,5,9,13][i%4]
+            if i%4==0: a=lrot((a+G(b,c,d)+X[k]+0x5a827999)&0xffffffff,sh)
+            elif i%4==1: d=lrot((d+G(a,b,c)+X[k]+0x5a827999)&0xffffffff,sh)
+            elif i%4==2: c=lrot((c+G(d,a,b)+X[k]+0x5a827999)&0xffffffff,sh)
+            else: b=lrot((b+G(c,d,a)+X[k]+0x5a827999)&0xffffffff,sh)
+        for i in range(16):
+            k=[0,8,4,12,2,10,6,14,1,9,5,13,3,11,7,15][i]; sh=[3,9,11,15][i%4]
+            if i%4==0: a=lrot((a+H(b,c,d)+X[k]+0x6ed9eba1)&0xffffffff,sh)
+            elif i%4==1: d=lrot((d+H(a,b,c)+X[k]+0x6ed9eba1)&0xffffffff,sh)
+            elif i%4==2: c=lrot((c+H(d,a,b)+X[k]+0x6ed9eba1)&0xffffffff,sh)
+            else: b=lrot((b+H(c,d,a)+X[k]+0x6ed9eba1)&0xffffffff,sh)
+        A=(A+a)&0xffffffff; B=(B+b)&0xffffffff; C=(C+c)&0xffffffff; D=(D+d)&0xffffffff
+    return struct.pack("<4I",A,B,C,D)
+def ntlm_hash(s): return _md4(s.encode("utf-16-le")).hex()
+def mysql_hash(s): return "*"+hashlib.sha1(hashlib.sha1(s.encode()).digest()).hexdigest().upper()
+def crc64(data):
+    poly=0xC96C5795D7870F42; crc=0xFFFFFFFFFFFFFFFF
+    for b in data:
+        crc^=b
+        for _ in range(8): crc=(crc>>1)^(poly if crc&1 else 0)
+    return crc^0xFFFFFFFFFFFFFFFF
+
 def hash_identify(s):
     s = s.strip()
     out = []
     if re.fullmatch(r"[0-9a-fA-F]+", s):
-        m = {32: "MD5 / NTLM", 40: "SHA-1", 56: "SHA-224", 64: "SHA-256",
-             96: "SHA-384", 128: "SHA-512"}
+        m = {32: "MD5 / NTLM / MD4", 40: "SHA-1 / MySQL41(带*)", 56: "SHA-224 / SHA3-224", 64: "SHA-256 / SHA3-256 / BLAKE2s",
+             96: "SHA-384 / SHA3-384", 128: "SHA-512 / SHA3-512 / BLAKE2b"}
         out.append(f"长度 {len(s)} hex → {m.get(len(s), '未知长度')}")
     if re.match(r"\$2[aby]\$", s):
         out.append("bcrypt")
@@ -253,6 +402,10 @@ def hash_identify(s):
         out.append("sha512crypt")
     if s.startswith("$argon2"):
         out.append("Argon2")
+    if re.fullmatch(r"\*[0-9a-fA-F]{40}", s): out.append("MySQL 4.1+ (*SHA1(SHA1))")
+    if re.fullmatch(r"[0-9a-fA-F]{16}", s): out.append("MySQL323 / CRC64 / 半 MD5")
+    if s.startswith("$7$"): out.append("scrypt")
+    if s.startswith("$y$"): out.append("yescrypt")
     if re.fullmatch(r"[0-9a-fA-F]{32}:[0-9a-fA-F]+", s):
         out.append("MD5 加盐 (hash:salt)")
     return "\n".join(out) if out else "未识别：可能不是哈希，或为自定义格式"
@@ -260,16 +413,22 @@ def hash_identify(s):
 
 def hash_calc(s):
     b = s.encode()
-    return "\n".join(f"{name:<8} {hashlib.new(name, b).hexdigest()}"
-                     for name in ("md5", "sha1", "sha256", "sha512"))
+    lines=[f"{name:<10} {hashlib.new(name, b).hexdigest()}" for name in
+           ("md5","sha1","sha224","sha256","sha384","sha512","sha3_224","sha3_256","sha3_384","sha3_512","blake2s","blake2b")]
+    lines += [f"{'md4':<10} {_md4(b).hex()}", f"{'ntlm':<10} {ntlm_hash(s)}",
+              f"{'mysql':<10} {mysql_hash(s)}", f"{'crc32':<10} {zlib.crc32(b)&0xffffffff:08x}",
+              f"{'crc64':<10} {crc64(b):016x}"]
+    return "\n".join(lines)
 
 
 def hash_crack(target, words=None):
     target = target.strip().lower()
     for w in (words if words is not None else WEAK):
         b = w.encode()
-        if target in (hashlib.md5(b).hexdigest(), hashlib.sha1(b).hexdigest(),
-                      hashlib.sha256(b).hexdigest()):
+        cands={hashlib.new(n,b).hexdigest() for n in ("md5","sha1","sha224","sha256","sha384","sha512","sha3_256","sha3_512","blake2s")}
+        cands |= {_md4(b).hex(), ntlm_hash(w), mysql_hash(w).lower(), mysql_hash(w)[1:].lower(),
+                  f"{zlib.crc32(b)&0xffffffff:08x}", f"{crc64(b):016x}"}
+        if target.lstrip("*") in {c.lstrip("*") for c in cands}:
             return w
     return None
 
@@ -770,24 +929,33 @@ def _pkcs7_unpad(data):
 
 
 def aes_crypt(data, key, iv=b"\x00" * 16, mode="cbc", decrypt=False):
-    if mode == "cbc" and len(iv) != 16:
-        raise ValueError("CBC IV 需 16 字节")
-    if not decrypt:
-        data = _pkcs7_pad(data)
-    if len(data) % 16:
-        raise ValueError("密文长度需为 16 的倍数")
-    out, prev = b"", iv
-    for i in range(0, len(data), 16):
-        blk = data[i:i + 16]
+    mode=mode.lower()
+    if mode not in ("ecb","cbc","ctr","cfb","ofb"): raise ValueError("AES 模式需 ecb/cbc/ctr/cfb/ofb")
+    if mode!="ecb" and len(iv)!=16: raise ValueError("IV/计数器需 16 字节")
+    if mode in ("ctr","cfb","ofb"):
+        out=bytearray(); prev=iv; counter=int.from_bytes(iv,"big")
+        for i in range(0,len(data),16):
+            blk=data[i:i+16]
+            if mode=="ctr":
+                ks=_aes_block(counter.to_bytes(16,"big"),key); counter=(counter+1)%(1<<128)
+                out+=bytes(a^b for a,b in zip(blk,ks))
+            elif mode=="ofb":
+                prev=_aes_block(prev,key); out+=bytes(a^b for a,b in zip(blk,prev))
+            else: # cfb128
+                ks=_aes_block(prev,key); res=bytes(a^b for a,b in zip(blk,ks)); out+=res
+                prev=blk if decrypt else res.ljust(16,b"\x00")[:16] if len(res)<16 else res
+        return bytes(out)
+    if not decrypt: data=_pkcs7_pad(data)
+    if len(data)%16: raise ValueError("密文长度需为 16 的倍数")
+    out,prev=b"",iv
+    for i in range(0,len(data),16):
+        blk=data[i:i+16]
         if decrypt:
-            dec = _aes_block(blk, key, decrypt=True)
-            out += bytes(a ^ b for a, b in zip(dec, prev)) if mode == "cbc" else dec
-            prev = blk
+            dec=_aes_block(blk,key,decrypt=True)
+            out+=bytes(a^b for a,b in zip(dec,prev)) if mode=="cbc" else dec; prev=blk
         else:
-            inp = bytes(a ^ b for a, b in zip(blk, prev)) if mode == "cbc" else blk
-            enc = _aes_block(inp, key)
-            out += enc
-            prev = enc
+            inp=bytes(a^b for a,b in zip(blk,prev)) if mode=="cbc" else blk
+            enc=_aes_block(inp,key); out+=enc; prev=enc
     return _pkcs7_unpad(out) if decrypt else out
 
 
@@ -804,6 +972,157 @@ def rc4_crypt(data, key):
         j = (j + S[i]) % 256
         S[i], S[j] = S[j], S[i]
         out.append(b ^ S[(S[i] + S[j]) % 256])
+    return bytes(out)
+
+
+
+# ---- v1.1 密码学扩展 ----
+def chacha20_crypt(data,key,nonce,counter=0):
+    if len(key)!=32: raise ValueError("ChaCha20 密钥需 32 字节")
+    if len(nonce) not in (8,12): raise ValueError("ChaCha20 nonce 需 8 或 12 字节")
+    const=b"expand 32-byte k"
+    def qr(st,a,b,c,d):
+        st[a]=(st[a]+st[b])&0xffffffff; st[d]^=st[a]; st[d]=((st[d]<<16)|(st[d]>>16))&0xffffffff
+        st[c]=(st[c]+st[d])&0xffffffff; st[b]^=st[c]; st[b]=((st[b]<<12)|(st[b]>>20))&0xffffffff
+        st[a]=(st[a]+st[b])&0xffffffff; st[d]^=st[a]; st[d]=((st[d]<<8)|(st[d]>>24))&0xffffffff
+        st[c]=(st[c]+st[d])&0xffffffff; st[b]^=st[c]; st[b]=((st[b]<<7)|(st[b]>>25))&0xffffffff
+    out=bytearray()
+    for off in range(0,len(data),64):
+        if len(nonce)==12:
+            state=list(struct.unpack("<4I",const)+struct.unpack("<8I",key)+(counter,)+struct.unpack("<3I",nonce))
+        else:
+            state=list(struct.unpack("<4I",const)+struct.unpack("<8I",key)+(counter,0)+struct.unpack("<2I",nonce))
+        work=state[:]
+        for _ in range(10):
+            qr(work,0,4,8,12); qr(work,1,5,9,13); qr(work,2,6,10,14); qr(work,3,7,11,15)
+            qr(work,0,5,10,15); qr(work,1,6,11,12); qr(work,2,7,8,13); qr(work,3,4,9,14)
+        ks=struct.pack("<16I",*[((work[i]+state[i])&0xffffffff) for i in range(16)])
+        blk=data[off:off+64]; out+=bytes(a^b for a,b in zip(blk,ks)); counter+=1
+    return bytes(out)
+def xor_analyze(data,max_keylen=32):
+    if isinstance(data,str):
+        t=data.strip()
+        data=bytes.fromhex(re.sub(r"[^0-9a-fA-F]","",t)) if re.fullmatch(r"[0-9a-fA-F\s]+",t) and len(re.sub(r"\s","",t))%2==0 else t.encode()
+    if not data: raise ValueError("空数据")
+    scores=[]
+    for klen in range(1,min(max_keylen,len(data))+1):
+        ics=[]
+        for col in range(klen):
+            chunk=data[col::klen]; cnt=Counter(chunk); n=len(chunk)
+            ics.append(sum(v*(v-1) for v in cnt.values())/(n*(n-1)) if n>1 else 0)
+        scores.append((sum(ics)/len(ics),klen))
+    scores.sort(reverse=True)
+    lines=["疑似密钥长度（IC 排序）: "+", ".join(f"{k}({v:.3f})" for v,k in scores[:8])]
+    # 单字节爆破按英文频率打分
+    freq=b" etaoinshrdlcumwfgypbvkjxqz"
+    best=[]
+    for key in range(256):
+        dec=bytes(b^key for b in data)
+        score=sum(3 if chr(b).lower() in " etaoinshrdl" else 1 if 32<=b<127 else -5 for b in dec)
+        best.append((score,key,dec))
+    best.sort(reverse=True)
+    lines.append("单字节 XOR Top3:")
+    for score,key,dec in best[:3]:
+        lines.append(f"  key=0x{key:02x} score={score} {dec[:120]!r}")
+    # 按最佳 keylen 逐列爆破
+    klen=scores[0][1]
+    if klen>1:
+        key=bytearray()
+        for col in range(klen):
+            chunk=data[col::klen]
+            key.append(max(range(256),key=lambda k:sum(3 if chr(b^k).lower() in " etaoinshrdl" else 1 if 32<=(b^k)<127 else -5 for b in chunk)))
+        dec=bytes(b^key[i%klen] for i,b in enumerate(data))
+        lines.append(f"keylen={klen} 逐列爆破 key={bytes(key)!r} hex={bytes(key).hex()}")
+        lines.append(f"明文预览: {dec[:300]!r}")
+    return "\n".join(lines)
+def rsa_dp_leak(e,n,dp,c=None):
+    """dp=d mod (p-1) 泄露恢复 p。"""
+    for k in range(1,e):
+        if (e*dp-1)%k: continue
+        p=(e*dp-1)//k+1
+        if p>1 and n%p==0:
+            q=n//p; d=pow(e,-1,(p-1)*(q-1))
+            return p,q,d,(pow(c,d,n) if c is not None else None)
+    return None
+def _asn1_read(data,pos):
+    tag=data[pos]; pos+=1; ln=data[pos]; pos+=1
+    if ln&0x80:
+        n=ln&0x7f; ln=int.from_bytes(data[pos:pos+n],"big"); pos+=n
+    return tag,data[pos:pos+ln],pos+ln
+def pem_parse(text):
+    m=re.search(r"-----BEGIN ([^-]+)-----(.+?)-----END",text,re.S)
+    raw=base64.b64decode(re.sub(r"\s","",m.group(2))) if m else base64.b64decode(re.sub(r"\s","",text))
+    label=m.group(1).strip() if m else "DER"
+    lines=[f"类型 {label}，DER {len(raw)} 字节"]
+    try:
+        tag,seq,_=_asn1_read(raw,0); pos=0; ints=[]
+        # 展开一层 SEQUENCE 内的 INTEGER，PKCS8/SPKI 再钻一层 BIT/OCTET STRING
+        def walk(buf,depth=0):
+            p=0
+            while p<len(buf):
+                try: t,v,p=_asn1_read(buf,p)
+                except Exception: break
+                if t==0x02: ints.append(int.from_bytes(v,"big"))
+                elif t in (0x30,0x31) and depth<3: walk(v,depth+1)
+                elif t in (0x03,0x04) and depth<3:
+                    walk(v[1:] if t==0x03 and v[:1]==b"\x00" else v,depth+1)
+        walk(seq)
+        names=["version/n","e/p","d/q","p/dp","q/dq","dp/qinv","dq","qinv"]
+        for i,v in enumerate(ints[:9]):
+            lines.append(f"  INTEGER[{i}] {names[i] if i<len(names) else ''} bits={v.bit_length()} value={v}")
+        if len(ints)>=2: lines.append("提示: 公钥通常 n=INTEGER[0], e=INTEGER[1]；私钥 PKCS1 顺序 version,n,e,d,p,q,dp,dq,qinv")
+    except Exception as e: lines.append(f"ASN.1 解析失败: {e}")
+    return "\n".join(lines)
+def ecdsa_nonce_reuse(r,s1,s2,z1,z2,n):
+    """同 k 签两条消息恢复私钥。z 为消息哈希整数。"""
+    k=((z1-z2)*pow(s1-s2,-1,n))%n
+    d=((s1*k-z1)*pow(r,-1,n))%n
+    return k,d
+class MT19937:
+    def __init__(self,state=None,index=624):
+        self.mt=list(state) if state else [0]*624; self.index=index
+    @classmethod
+    def from_outputs(cls,outputs):
+        if len(outputs)<624: raise ValueError("克隆 MT19937 需至少 624 个连续 32 位输出")
+        def untemper(y):
+            y^=y>>18; y^=(y<<15)&0xefc60000
+            for _ in range(7): y^=(y<<7)&0x9d2c5680
+            for _ in range(3): y^=y>>11
+            return y&0xffffffff
+        return cls([untemper(x&0xffffffff) for x in outputs[:624]],624)
+    def _twist(self):
+        for i in range(624):
+            y=(self.mt[i]&0x80000000)|(self.mt[(i+1)%624]&0x7fffffff)
+            self.mt[i]=self.mt[(i+397)%624]^(y>>1)
+            if y&1: self.mt[i]^=0x9908b0df
+        self.index=0
+    def extract(self):
+        if self.index>=624: self._twist()
+        y=self.mt[self.index]; self.index+=1
+        y^=y>>11; y^=(y<<7)&0x9d2c5680; y^=(y<<15)&0xefc60000; y^=y>>18
+        return y&0xffffffff
+def mt_clone_predict(outputs,count=10):
+    mt=MT19937.from_outputs(outputs)
+    return [mt.extract() for _ in range(count)]
+def tea_crypt(data,key,decrypt=False):
+    if len(key)!=16: raise ValueError("TEA 密钥需 16 字节")
+    k=struct.unpack(">4I",key); out=bytearray()
+    data=data.ljust((len(data)+7)//8*8,b"\x00") if not decrypt else data
+    for off in range(0,len(data),8):
+        v0,v1=struct.unpack(">2I",data[off:off+8]); delta=0x9e3779b9
+        if decrypt:
+            total=(delta*32)&0xffffffff
+            for _ in range(32):
+                v1=(v1-(((v0<<4)+k[2])^(v0+total)^((v0>>5)+k[3])))&0xffffffff
+                v0=(v0-(((v1<<4)+k[0])^(v1+total)^((v1>>5)+k[1])))&0xffffffff
+                total=(total-delta)&0xffffffff
+        else:
+            total=0
+            for _ in range(32):
+                total=(total+delta)&0xffffffff
+                v0=(v0+(((v1<<4)+k[0])^(v1+total)^((v1>>5)+k[1])))&0xffffffff
+                v1=(v1+(((v0<<4)+k[2])^(v0+total)^((v0>>5)+k[3])))&0xffffffff
+        out+=struct.pack(">2I",v0,v1)
     return bytes(out)
 
 
@@ -878,6 +1197,12 @@ def file_info(path):
         lines.append(pe_info(data))
     if data[:4] in (b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4"):
         lines.append(pcap_info(data))
+    if b"Exif\x00\x00" in data: lines.append(exif_info(data))
+    if data.startswith(b"PK\x03\x04"): lines.append(zip_pseudo_info(data))
+    if data.startswith(b"%PDF"): lines.append(pdf_info(data))
+    if data.startswith(b"SQLite format 3"): lines.append(sqlite_info(data))
+    if data.startswith(b"GIF8"): lines.append(gif_info(data))
+    if data.startswith(b"RIFF"): lines.append(wav_info(data))
     return "\n".join(lines)
 
 
@@ -997,9 +1322,72 @@ def pcap_info(data):
             f"目的端口: {fmt(ports)}\nFlag: {flag_scan(data)}")
 
 
+
+def exif_info(data):
+    idx=data.find(b"Exif\x00\x00")
+    if idx<0: return "EXIF: 未发现"
+    tiff=data[idx+6:]; endian="<" if tiff[:2]==b"II" else ">"
+    lines=["EXIF:"]
+    try:
+        ifd=struct.unpack(endian+"I",tiff[4:8])[0]
+        tags={0x010f:"Make",0x0110:"Model",0x0132:"DateTime",0x013b:"Artist",0x010e:"ImageDescription",0x9286:"UserComment",0x9003:"DateTimeOriginal"}
+        count=struct.unpack(endian+"H",tiff[ifd:ifd+2])[0]
+        for i in range(count):
+            e=ifd+2+i*12; tag,typ,cnt=struct.unpack(endian+"HHI",tiff[e:e+8]); val=tiff[e+8:e+12]
+            size={1:1,2:1,3:2,4:4,5:8,7:1,9:4,10:8}.get(typ,1)*cnt
+            raw=tiff[struct.unpack(endian+"I",val)[0]:struct.unpack(endian+"I",val)[0]+size] if size>4 else val[:size]
+            lines.append(f"  {tags.get(tag,hex(tag))}: {raw.rstrip(bytes([0])).decode('utf-8','replace') if typ==2 else raw.hex()}")
+    except Exception as e: lines.append(f"  解析失败 {e}")
+    lines.append(f"  Flag: {flag_scan(data[idx:])}")
+    return "\n".join(lines)
+def zip_pseudo_info(data):
+    lines=[]
+    # 本地头与中央目录加密位不一致 = 伪加密
+    local_enc=any(struct.unpack("<H",data[m.start()+6:m.start()+8])[0]&1 for m in re.finditer(rb"PK\x03\x04",data) if m.start()+8<=len(data))
+    central=re.findall(rb"PK\x01\x02.{6}(..)",data,re.S)
+    central_enc=any(struct.unpack("<H",c)[0]&1 for c in central)
+    lines.append(f"ZIP 加密标志: 本地头={'有' if local_enc else '无'} 中央目录={'有' if central_enc else '无'}")
+    if local_enc!=central_enc: lines.append("⚠ 疑似伪加密：改掉加密位即可解（zip 标志位 bit0 清零）")
+    return "\n".join(lines)
+def pdf_info(data):
+    lines=["PDF:"]
+    for key in (b"Title",b"Author",b"Creator",b"Producer",b"CreationDate"):
+        m=re.search(rb"/"+key+rb"\s*\(([^)]*)\)",data)
+        if m: lines.append(f"  {key.decode()}: {m.group(1).decode('utf-8','replace')}")
+    lines.append(f"  页数标记 /Type /Page: {len(re.findall(rb'/Type\s*/Page(?![a-z])',data))}")
+    lines.append(f"  含 JavaScript: {b'/JavaScript' in data or b'/JS' in data}，含嵌入文件: {b'/EmbeddedFile' in data}")
+    lines.append(f"  Flag: {flag_scan(data)}")
+    return "\n".join(lines)
+def sqlite_info(data):
+    lines=[f"SQLite 页大小 {struct.unpack('>H',data[16:18])[0]}，数据库页数 {struct.unpack('>I',data[28:32])[0]}"]
+    a,u=strings_list(data,4)
+    tables=sorted(set(re.findall(r"CREATE TABLE[^\x00]{0,120}", " ".join(a))))
+    lines+=["  "+t for t in tables[:20]] or ["  未扫到 CREATE TABLE 明文"]
+    lines.append(f"  Flag: {flag_scan(data)}")
+    return "\n".join(lines)
+def gif_info(data):
+    w,h=struct.unpack("<HH",data[6:10]); lines=[f"GIF {w}x{h}，帧数标记 {data.count(bytes([0x21,0xf9]))}"]
+    comments=re.findall(rb"\x21\xfe(.{1,200}?)\x00",data,re.S)
+    lines+=[f"  注释: {c.decode('utf-8','replace')}" for c in comments[:10]]
+    trailer=data.rfind(b"\x3b")
+    if 0<=trailer<len(data)-1: lines.append(f"⚠ 结尾后附加 {len(data)-trailer-1} 字节: {flag_scan(data[trailer+1:])}")
+    return "\n".join(lines)
+def wav_info(data):
+    lines=["WAV/RIFF:"]
+    pos=12
+    while pos+8<=len(data):
+        cid=data[pos:pos+4]; size=struct.unpack("<I",data[pos+4:pos+8])[0]
+        lines.append(f"  {cid.decode('ascii','replace')} {size} 字节")
+        if cid==b"fmt " and size>=16:
+            fmt,ch,rate=struct.unpack("<HHI",data[pos+8:pos+16]); lines.append(f"  格式{fmt} 声道{ch} 采样率{rate}")
+        pos+=8+size+(size&1)
+        if cid==b"data": break
+    lines.append(f"  Flag: {flag_scan(data)}；提示: 频谱图/SSTV/LSB")
+    return "\n".join(lines)
+
 def checksum_file(path):
     data = open(path, "rb").read()
-    return (f"大小 {len(data)}\nMD5 {hashlib.md5(data).hexdigest()}\n"
+    return (f"大小 {len(data)}\nCRC64 {crc64(data):016x}\nMD5 {hashlib.md5(data).hexdigest()}\n"
             f"SHA1 {hashlib.sha1(data).hexdigest()}\nSHA256 {hashlib.sha256(data).hexdigest()}\n"
             f"CRC32 {zlib.crc32(data) & 0xffffffff:08x}")
 
@@ -1126,6 +1514,15 @@ WEB_EXTRA = [
     ("逻辑漏洞", "改价格/数量为负、跳步骤、水平越权改 id"),
 ]
 
+CRYPTO_CHEAT=[("RSA","dp 泄露用 rsa --dp；共模/Wiener/小指数/Hastad 见 rsa 命令"),
+("ECC","nonce 重用恢复私钥 ecdsa 命令；小曲线 Pohlig-Hellman / Smart 攻击"),
+("MT19937","624 个连续输出克隆预测，mt 命令"),("AES","ECB 重排/CBC bit flipping/CTR nonce 重用/GCM nonce 重用"),
+("哈希","长度扩展 hash_extender；MD5 碰撞；bcrypt 慢爆破"),("LCG","已知输出解 a/c/m，格攻击")]
+REV_CHEAT=[("工具","IDA/Ghidra 反编译，x64dbg/Frida 动态，angr 符号执行"),
+("壳","UPX -d，查节名/熵/导入表"),("反调试","ptrace/IsDebuggerPresent/时间差，patch 跳转"),
+("Android","jadx 看 Java，apktool 改 smali，Frida hook"),("Go/Rust","查字符串与函数名，GoReSym 还原符号")]
+MISC_CHEAT=[("编码","auto 多层剥；零宽/培根/DNA/Playfair 见 codec"),("隐写","LSB/EXIF/附加数据/宽高 CRC/频谱图"),
+("压缩包","伪加密/明文攻击/CRC 爆破"),("流量","Wireshark 追踪流/导出对象/usb 键盘流量")]
 
 def cheat(rows, query=""):
     q = query.lower()
@@ -1174,9 +1571,7 @@ def run_gui():
     inp = tk.Text(f, height=4, font=("Consolas", 10)); inp.pack(fill="x")
     inp.insert("1.0", "ZmxhZ3t0ZXN0fQ==")
     row = ttk.Frame(f); row.pack(fill="x", pady=4)
-    kind = ttk.Combobox(row, values=["b64", "b32", "b85", "hex", "url", "unicode", "html",
-                                     "morse", "caesar", "rail", "vigenere", "rot13", "bin",
-                                     "oct", "dec", "atbash", "xor", "bf", "rev"], state="readonly")
+    kind = ttk.Combobox(row, values=CODEC_KINDS, state="readonly")
     kind.set("b64"); kind.pack(side="left")
     key = ttk.Entry(row, width=18); key.pack(side="left", padx=6)
     ttk.Label(row, text="密钥/移位/栏数").pack(side="left")
@@ -1309,7 +1704,7 @@ def run_gui():
     # 速查
     for name, rows in (("Payload", PAYLOADS), ("SSTI", SSTI), ("SSRF", SSRF),
                        ("上传", UPLOAD), ("Pwn", PWN), ("取证", FORENSICS),
-                       ("Web进阶", WEB_EXTRA), ("端口", PORTS), ("命令", CMDS)):
+                       ("Web进阶", WEB_EXTRA), ("密码学", CRYPTO_CHEAT), ("逆向", REV_CHEAT), ("Misc", MISC_CHEAT), ("端口", PORTS), ("命令", CMDS)):
         f = tab(name)
         q = ttk.Entry(f); q.pack(fill="x")
         t = out_box(f)
@@ -1327,9 +1722,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd")
 
     p = sub.add_parser("codec", help="编码/解码")
-    p.add_argument("kind", choices=["b64", "b32", "b85", "hex", "url", "unicode", "html",
-                                    "morse", "caesar", "rail", "vigenere", "rot13", "bin",
-                                    "oct", "dec", "atbash", "xor", "bf", "rev"])
+    p.add_argument("kind", choices=CODEC_KINDS)
     p.add_argument("text")
     p.add_argument("-d", "--decode", action="store_true")
     p.add_argument("-k", "--key", default="")
@@ -1349,6 +1742,8 @@ def main(argv=None):
     p.add_argument("--wiener", action="store_true", help="Wiener 攻击（需 --e --n，可选 --c）")
     p.add_argument("--common", action="store_true", help="共模攻击（需 --n --e --c --e2 --c2）")
     p.add_argument("--small-e", action="store_true", help="小指数开根（需 --e --c）")
+    p.add_argument("--dp", type=int, help="dp 泄露攻击（需 --e --n --dp，可选 --c）")
+    p.add_argument("--hastad", help="广播攻击 n1,c1;n2,c2;n3,c3（--e 默认3）")
 
     p = sub.add_parser("log", help="日志/流量分析")
     p.add_argument("file", nargs="?", help="日志文件，缺省读 stdin")
@@ -1359,7 +1754,7 @@ def main(argv=None):
 
     for name, help_ in (("payload", "SQL注入/XSS 速查"), ("ports", "端口速查"), ("cmd", "命令速查"),
                         ("ssti", "SSTI 速查"), ("ssrf", "SSRF 速查"), ("upload", "文件上传速查"),
-                        ("pwn", "Pwn 速查"), ("forensics", "取证速查"), ("web", "Web 进阶速查")):
+                        ("pwn", "Pwn 速查"), ("forensics", "取证速查"), ("web", "Web 进阶速查"), ("crypto", "密码学速查"), ("rev", "逆向速查"), ("misc", "Misc 速查")):
         p = sub.add_parser(name, help=help_)
         p.add_argument("query", nargs="?", default="")
 
@@ -1387,17 +1782,29 @@ def main(argv=None):
     p.add_argument("cidr")
     p = sub.add_parser("crt", help="中国剩余定理，格式 余数,模数;余数,模数")
     p.add_argument("pairs")
-    p = sub.add_parser("aes", help="AES ECB/CBC 加解密（纯 Python）")
+    p = sub.add_parser("aes", help="AES ECB/CBC/CTR/CFB/OFB 加解密（纯 Python）")
     p.add_argument("action", choices=["enc", "dec"])
     p.add_argument("text", help="明文，或解密时 hex/base64 密文")
     p.add_argument("-k", "--key", required=True, help="密钥（字符串或 hex: 前缀）")
     p.add_argument("--iv", default="", help="IV（字符串或 hex: 前缀）")
-    p.add_argument("--mode", choices=["ecb", "cbc"], default="cbc")
+    p.add_argument("--mode", choices=["ecb", "cbc", "ctr", "cfb", "ofb"], default="cbc")
     p = sub.add_parser("rc4", help="RC4 加解密")
     p.add_argument("action", choices=["enc", "dec"])
     p.add_argument("text")
     p.add_argument("-k", "--key", required=True)
 
+    p = sub.add_parser("chacha", help="ChaCha20 加解密（hex 输出/输入）")
+    p.add_argument("action", choices=["enc", "dec"]); p.add_argument("text")
+    p.add_argument("-k", "--key", required=True, help="32字节密钥或 hex: 前缀")
+    p.add_argument("--nonce", default="000000000000", help="8/12字节 nonce 或 hex: 前缀")
+    p = sub.add_parser("xoranalyze", help="XOR 密钥长度/单字节/逐列爆破分析")
+    p.add_argument("text", help="hex 密文或文本")
+    p = sub.add_parser("pem", help="PEM/DER 公私钥解析")
+    p.add_argument("file", help="PEM 文件路径或直接粘贴内容")
+    p = sub.add_parser("ecdsa", help="ECDSA nonce 重用恢复私钥")
+    for a in ("--r","--s1","--s2","--z1","--z2","--n"): p.add_argument(a, type=int, required=True)
+    p = sub.add_parser("mt", help="MT19937 克隆预测（624个输出，逗号/空格分隔文件或文本）")
+    p.add_argument("source"); p.add_argument("--count", type=int, default=10)
     sub.add_parser("gui", help="启动图形界面")
     args = ap.parse_args(argv)
 
@@ -1429,6 +1836,13 @@ def main(argv=None):
             elif args.common:
                 m = rsa_common_modulus(args.n, args.e, args.c, args.e2, args.c2)
                 print(f"m = {m}\n文本 = {int_to_text(m)}")
+            elif args.dp:
+                r = rsa_dp_leak(args.e, args.n, args.dp, args.c)
+                print(f"p={r[0]}\nq={r[1]}\nd={r[2]}" + (f"\nm={r[3]}\n文本={int_to_text(r[3])}" if r[3] is not None else "") if r else "dp 攻击未成功")
+            elif args.hastad:
+                pairs=[tuple(map(int,x.split(","))) for x in args.hastad.split(";")]
+                m=rsa_hastad(pairs,args.e or 3)
+                print(f"m = {m}\n文本 = {int_to_text(m)}" if m is not None else "广播攻击未成功")
             elif args.small_e:
                 m = rsa_small_e(args.e or 3, args.c)
                 print(f"m = {m}\n文本 = {int_to_text(m)}" if m is not None else "开根不整（m^e ≥ n，需广播攻击 Hastad）")
@@ -1445,10 +1859,10 @@ def main(argv=None):
             print(log_analyze(text))
         elif args.cmd == "stego":
             print(lsb_extract(args.file) if args.action == "lsb" else img_strings(args.file))
-        elif args.cmd in ("payload", "ports", "cmd", "ssti", "ssrf", "upload", "pwn", "forensics", "web"):
+        elif args.cmd in ("payload", "ports", "cmd", "ssti", "ssrf", "upload", "pwn", "forensics", "web", "crypto", "rev", "misc"):
             rows = {"payload": PAYLOADS, "ports": PORTS, "cmd": CMDS, "ssti": SSTI,
                     "ssrf": SSRF, "upload": UPLOAD, "pwn": PWN,
-                    "forensics": FORENSICS, "web": WEB_EXTRA}[args.cmd]
+                    "forensics": FORENSICS, "web": WEB_EXTRA, "crypto": CRYPTO_CHEAT, "rev": REV_CHEAT, "misc": MISC_CHEAT}[args.cmd]
             print(cheat(rows, args.query))
         elif args.cmd == "auto":
             print(auto_decode(args.text))
@@ -1490,6 +1904,22 @@ def main(argv=None):
                 raw = (bytes.fromhex(args.text) if re.fullmatch(r"[0-9a-fA-F]+", args.text)
                        else base64.b64decode(args.text))
                 print(aes_crypt(raw, key, iv, args.mode, decrypt=True).decode("utf-8", "replace"))
+        elif args.cmd == "chacha":
+            key=bytes.fromhex(args.key[4:]) if args.key.startswith("hex:") else args.key.encode().ljust(32,b"\x00")[:32]
+            nonce=bytes.fromhex(args.nonce[4:]) if args.nonce.startswith("hex:") else args.nonce.encode()
+            if args.action=="enc": print(chacha20_crypt(args.text.encode(),key,nonce).hex())
+            else: print(chacha20_crypt(bytes.fromhex(args.text),key,nonce).decode("utf-8","replace"))
+        elif args.cmd == "xoranalyze":
+            print(xor_analyze(args.text))
+        elif args.cmd == "pem":
+            print(pem_parse(open(args.file).read() if os.path.isfile(args.file) else args.file))
+        elif args.cmd == "ecdsa":
+            k,d=ecdsa_nonce_reuse(args.r,args.s1,args.s2,args.z1,args.z2,args.n)
+            print(f"k = {k}\n私钥 d = {d}")
+        elif args.cmd == "mt":
+            raw=open(args.source).read() if os.path.isfile(args.source) else args.source
+            outs=[int(x) for x in re.findall(r"\d+",raw)]
+            print("\n".join(map(str,mt_clone_predict(outs,args.count))))
         elif args.cmd == "rc4":
             if args.action == "enc":
                 print(rc4_crypt(args.text.encode(), args.key.encode()).hex())

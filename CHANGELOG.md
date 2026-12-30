@@ -1,5 +1,25 @@
 # 更新日志
 
+## v1.1.0（2026-12-31）
+
+### 🧩 编解码扩展
+- 新增 Base58/Base62、培根、Playfair、仿射、希尔 2x2、零宽字符、DNA、Quoted-Printable、Punycode
+
+### 🔐 哈希与密码学扩展
+- 哈希计算/识别/破解新增 MD4（纯 Python）、NTLM、MySQL、SHA-224/384、SHA3 全系、BLAKE2、CRC32/CRC64
+- AES 新增 CTR/CFB/OFB 模式；新增 ChaCha20、TEA
+- 新增 XOR 分析（密钥长度 IC、单字节爆破、逐列爆破）
+- RSA 新增 dp 泄露攻击、Hastad CLI 入口、PEM/DER 公私钥解析
+- 新增 ECDSA nonce 重用恢复私钥、MT19937 克隆预测（624 输出）
+
+### 🗂️ 取证扩展
+- JPEG EXIF 解析、ZIP 伪加密检测、APK/Office 识别提示
+- PDF/SQLite/GIF/WAV 解析，校验和新增 CRC64
+
+### 📚 速查与 GUI
+- 新增密码学/逆向/Misc 速查（CLI + GUI 页签），GUI 编解码列表同步新类型
+- 测试 9 组扩到 12 组，全部通过
+
 ## v1.0.0（2026-12-27）
 
 首个正式版。Python 命令行 + GUI 双模式，单文件 `ctf.py`，零第三方依赖

@@ -114,6 +114,36 @@ def test_file_and_misc(tmp_path=None):
     assert "volatility" in ctf.cheat(ctf.FORENSICS, "volatility")
 
 
+def test_v11_codec():
+    for kind in ("b58","b62","dna","qp","puny","zerowidth"):
+        assert ctf.codec(kind, ctf.codec(kind,"flag{test}"), decode=True)=="flag{test}"
+    assert ctf.codec("bacon", ctf.codec("bacon","SOS"), decode=True)=="SOS"
+    assert ctf.codec("affine", ctf.codec("affine","hello",key="5,8"), decode=True,key="5,8")=="hello"
+    assert ctf.codec("hill", ctf.codec("hill","HELP",key="3,3,2,5"), decode=True,key="3,3,2,5")=="HELP"
+    assert "HEL" in ctf.codec("playfair", ctf.codec("playfair","HELLO",key="KEY"), decode=True,key="KEY")
+
+def test_v11_hash_crypto():
+    assert ctf.ntlm_hash("password")=="8846f7eaee8fb117ad06bdd830b7586c"
+    assert ctf.hash_crack(ctf.ntlm_hash("hello"))=="hello"
+    assert "sha3_256" in ctf.hash_calc("hello") and "crc64" in ctf.hash_calc("hello")
+    for mode in ("ctr","cfb","ofb"):
+        ct=ctf.aes_crypt(b"flag{mode}",b"0123456789abcdef",b"abcdef0123456789",mode)
+        assert ctf.aes_crypt(ct,b"0123456789abcdef",b"abcdef0123456789",mode,decrypt=True)==b"flag{mode}"
+    ct=ctf.chacha20_crypt(b"flag{chacha}",bytes(range(32)),b"\x00"*12)
+    assert ctf.chacha20_crypt(ct,bytes(range(32)),b"\x00"*12)==b"flag{chacha}"
+    assert "0x42" in ctf.xor_analyze(bytes(b^0x42 for b in b"the quick brown fox flag{x}").hex())
+    p,q,e=61,53,17; d=pow(e,-1,(p-1)*(q-1))
+    assert ctf.rsa_dp_leak(e,p*q,d%(p-1),pow(65,e,p*q))==(61,53,d,65)
+
+def test_v11_mt_forensics():
+    import random
+    random.seed(42); outs=[random.getrandbits(32) for _ in range(624)]
+    assert ctf.mt_clone_predict(outs,5)==[random.getrandbits(32) for _ in range(5)]
+    assert "flag{pdf}" in ctf.pdf_info(b"%PDF /Type /Page flag{pdf}")
+    assert "伪加密" in ctf.zip_pseudo_info(b"PK\x03\x04\x14\x00\x01\x00rest")
+    assert "flag{gif}" in ctf.gif_info(b"GIF89a\x01\x00\x01\x00\x00\x00\x00;flag{gif}")
+    assert "MT19937" in ctf.cheat(ctf.CRYPTO_CHEAT,"mt")
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

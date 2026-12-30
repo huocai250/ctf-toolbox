@@ -1,17 +1,17 @@
 # 🔥 火柴 CTF 全能工具
 
-![version](https://img.shields.io/badge/version-v1.0.0-orange)
+![version](https://img.shields.io/badge/version-v1.1.0-orange)
 
 Python 命令行 + GUI 双模式，纯本地运行，零第三方依赖（图片 LSB 需 Pillow，可选）。
-单文件 `ctf.py`，约 1500 行。当前版本 **v1.0.0**（2026-12-27），更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+单文件 `ctf.py`，约 1900 行。当前版本 **v1.1.0**（2026-12-31），更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 功能清单
 
-- **编解码**：Base64/32/85/16、Hex、URL、Unicode、HTML 实体、摩斯、凯撒爆破、栅栏、维吉尼亚、ROT13、二进制/八进制/十进制、Atbash、异或、Brainfuck、反转
+- **编解码**：Base64/32/85/58/62/16、Hex、URL、Unicode、HTML 实体、摩斯、凯撒爆破、栅栏、维吉尼亚、ROT13、二进制/八进制/十进制、Atbash、异或、Brainfuck、反转、培根、Playfair、仿射、希尔、零宽字符、DNA、Quoted-Printable、Punycode
 - **智能分析**：多层编码自动剥、Flag 扫描、IOC 提取、字母频率/IC、JWT 解析、Cookie 分析
-- **密码学**：哈希识别/计算/字典破解；RSA 分解（试除/Fermat/Pollard）与 Wiener/共模/小指数/Hastad 攻击；AES ECB/CBC、RC4、中国剩余定理
-- **文件取证**：文件头/熵/嵌入扫描，PNG/JPEG/ZIP/ELF/PE/pcap 解析，校验和，图片 LSB、strings，日志分析
-- **速查**：SQLi/XSS、SSTI、SSRF、文件上传、Web 进阶、Pwn、取证、端口、命令
+- **密码学**：哈希识别/计算/字典破解（MD4/NTLM/MySQL/SHA3/BLAKE2/CRC64）；RSA 分解与 Wiener/共模/小指数/Hastad/dp 泄露、PEM 解析；AES ECB/CBC/CTR/CFB/OFB、ChaCha20、RC4、TEA、XOR 分析、ECDSA nonce 重用、MT19937 克隆、中国剩余定理
+- **文件取证**：文件头/熵/嵌入扫描，PNG/JPEG+EXIF/ZIP 伪加密/APK/Office/PDF/SQLite/GIF/WAV/ELF/PE/pcap 解析，校验和，图片 LSB、strings，日志分析
+- **速查**：SQLi/XSS、SSTI、SSRF、文件上传、Web 进阶、Pwn、取证、密码学、逆向、Misc、端口、命令
 - **杂项**：进制转换、时间戳、IP/CIDR 计算
 
 ## 运行
@@ -45,6 +45,12 @@ python ctf.py --help     # CLI 帮助
 | `payload` `ssti` `ssrf` `upload` `web` | Web 速查：SQLi/XSS、SSTI、SSRF、文件上传、JWT/XXE/反序列化等 | `python ctf.py ssti jinja` |
 | `pwn` / `forensics` | Pwn 速查（checksec/ROP/libc/格式化字符串）/ 取证速查（volatility/Wireshark/隐写） | `python ctf.py pwn rop` |
 | `ports` / `cmd` | 端口服务 / 命令速查 | `python ctf.py ports 3306` |
+| `chacha` | ChaCha20 加解密 | `python ctf.py chacha enc flag{x} -k <32字节密钥>` |
+| `xoranalyze` | XOR 密钥长度/单字节/逐列爆破 | `python ctf.py xoranalyze <hex密文>` |
+| `pem` | PEM/DER 公私钥解析 | `python ctf.py pem pub.pem` |
+| `ecdsa` | ECDSA nonce 重用恢复私钥 | `python ctf.py ecdsa --r .. --s1 .. --s2 .. --z1 .. --z2 .. --n ..` |
+| `mt` | MT19937 克隆预测（624 输出） | `python ctf.py mt outputs.txt` |
+| `crypto`/`rev`/`misc` | 密码学/逆向/Misc 速查 | `python ctf.py crypto rsa` |
 
 凯撒爆破：`python ctf.py codec caesar --brute "Khoor Zruog"`
 异或：`python ctf.py codec xor -k key flag`（输出 hex，`-d` 解密；`-k 0xNN` 单字节）
@@ -61,7 +67,7 @@ Payload / SSTI / SSRF / 上传 / Pwn / 取证 / Web 进阶 / 端口 / 命令，�
 ## 测试
 
 ```bash
-python tests/test_ctf.py     # 9 组测试，零依赖
+python tests/test_ctf.py     # 12 组测试，零依赖
 python -m pytest tests/ -q   # 有 pytest 时
 ```
 
